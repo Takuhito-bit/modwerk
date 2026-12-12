@@ -7,7 +7,15 @@
 struct mw_controller_write_lease { uint32_t opaque[8]; };
 /* Trusted board source table. Version and both continuation offsets belong
  * to the exact encoded/source digest; uploaded bytes never supply a row.
- * count=0 is the production preparation boundary, not a wildcard policy. */
+ * count=0 is the production preparation boundary, not a wildcard policy.
+ * Version 1: one leased write entry (entry, Begin and End continuations).
+ * Version 2: a read-only controller (Master Thru): the identity, controller
+ * digest, feature, cores and image size, and no write entry (entry and both
+ * continuations 0, never a made-up address). It admits the package and its
+ * packaged engine and refuses every lease request; a package has rows of one
+ * version only. */
+#define MW_CONTROLLER_POLICY_WRITES 1u
+#define MW_CONTROLLER_POLICY_READ_ONLY 2u
 struct mw_controller_write_policy {
     struct mw_controller_identity identity;
     uint32_t version, image_bytes, entry, begin_return, end_return;

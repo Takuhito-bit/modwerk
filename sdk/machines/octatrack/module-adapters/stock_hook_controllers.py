@@ -688,21 +688,40 @@ def policy_rows(name, encoded, entries=None):
             for entry in entries]
 
 
+READ_ONLY = 2  # controller_write_lease.h MW_CONTROLLER_POLICY_READ_ONLY
+
+
+def read_only_row(module, module_id, controller_sha256, source_policy_sha256, feature, image_bytes):
+    """A read-only controller's trust row (Master Thru): its identity, controller digest, feature, cores and image size,
+    and no write entry. It admits the package and its packaged engine; it grants no lease."""
+    return dict(module=module, moduleId=module_id, controllerSha256=controller_sha256,
+                sourcePolicySha256=source_policy_sha256, revisions=list(REVISIONS), feature=feature,
+                requiredCores=REQUIRED_CORES[feature], version=READ_ONLY, imageBytes=image_bytes,
+                entryName=None, entry=0, beginReturn=0, endReturn=0)
+
+
 def policies_c(rows):
     """C initializers for MW_REVIEWED_CONTROLLER_POLICIES, checked like the board does."""
     if not isinstance(rows, list) or len(rows) > POLICY_CAPACITY:
         raise ValueError('Controller trust rows exceed the fixed capacity.')
-    seen, text = set(), ''
+    seen, versions, text = set(), [], ''
     for row in rows:
         digest, policy = bytes.fromhex(row['controllerSha256']), bytes.fromhex(row['sourcePolicySha256'])
         key = (digest, row['entry'])
+        # Version 1: one leased write entry. Version 2 (READ_ONLY): no write entry, all three 0, and the package's
+        # only row (controller_board.c rows_valid).
+        read_only = row['version'] == READ_ONLY
         if (len(digest) != 32 or len(policy) != 32 or not any(digest) or not any(policy) or key in seen or
                 row['feature'] not in REQUIRED_CORES or row['requiredCores'] != REQUIRED_CORES[row['feature']] or
-                row['version'] != 1 or list(row['revisions']) != list(REVISIONS) or not 0 < row['moduleId'] < 1 << 32 or
-                any(type(row[k]) is not int or row[k] & 1 or not 0 <= row[k] < row['imageBytes']
-                    for k in ('entry', 'beginReturn', 'endReturn')) or row['beginReturn'] == row['endReturn']):
+                row['version'] not in (1, READ_ONLY) or list(row['revisions']) != list(REVISIONS) or
+                not 0 < row['moduleId'] < 1 << 32 or type(row['imageBytes']) is not int or row['imageBytes'] <= 0 or
+                any(type(row[k]) is not int for k in ('entry', 'beginReturn', 'endReturn')) or
+                (any(row[k] for k in ('entry', 'beginReturn', 'endReturn')) if read_only else
+                 any(row[k] & 1 or not 0 <= row[k] < row['imageBytes'] for k in ('entry', 'beginReturn', 'endReturn')) or
+                 row['beginReturn'] == row['endReturn']) or
+                any(d == digest and (v != row['version'] or read_only) for d, v in versions)):
             raise ValueError('Malformed or duplicate controller trust row.')
-        seen.add(key)
+        seen.add(key); versions.append((digest, row['version']))
         hexes = lambda b: '{' + ','.join('0x%02x' % v for v in b) + '}'
         text += ('    {{%s, %s, 0x%08xu, %du, %du, %du, %du, %du}, %du, %du, %du, %du, %du}, \\\n'
                  % (hexes(digest), hexes(policy), row['moduleId'], *row['revisions'], row['feature'],

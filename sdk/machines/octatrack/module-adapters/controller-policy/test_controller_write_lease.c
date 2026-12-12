@@ -43,7 +43,12 @@ struct mw_controller_registry modwerk_controller_registry;
                            0xcb,0x89,0x2e,0x4c,0xd5,0x4c,0x2c,0x13,0xc7,0x95,0xd1,0xa1,0xb3,0x37,0x8c,0x80}
 #define IDENTITY {CONTROLLER_SHA256, {4,5,6}, 0x2a, 1, 1, 1, 2, 1}
 const unsigned modwerk_controller_write_policy_count = 1;
+#ifdef READ_ONLY_ROW
+/* The same package under a read-only row (Master Thru's kind): the identity and image size, no write entry. */
+const struct mw_controller_write_policy modwerk_controller_write_policies[1] = {{IDENTITY, MW_CONTROLLER_POLICY_READ_ONLY, 64, 0, 0, 0}};
+#else
 const struct mw_controller_write_policy modwerk_controller_write_policies[1] = {{IDENTITY, 1, 64, 8, 16, 24}};
+#endif
 
 static uint32_t store32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; return v; }
 
@@ -85,6 +90,16 @@ int main(void)
     uintptr_t sp = (uintptr_t)task_stack + 64;
     struct mw_controller_write_lease *lease = (void *)(task_stack + 128), *below = (void *)(task_stack + 32);
     static struct mw_controller_write_lease outside;
+#ifdef READ_ONLY_ROW
+    /* A read-only row grants no lease, at any entry and continuation of its own image, bound and enabled as it is. */
+    for (uintptr_t e = 0; e < 64u; e += 2u)
+        for (uintptr_t r = 0; r < 64u; r += 2u) {
+            assert(!begin_impl(exec + e, 2, lease, exec + r, sp) && !depth && !writing.active);
+            assert(!begin_impl(cached + e, 2, lease, cached + r, sp) && !depth && !writing.active);
+        }
+    assert(!end_impl(lease, exec, sp) && !depth);
+    return 0;
+#endif
     /* Refusals leave no lock held and no record. */
     assert(!begin_impl(exec + 8, 2, lease, exec + 18, sp) && !depth);        /* not the reviewed continuation */
     assert(!begin_impl(exec + 10, 2, lease, exec + 16, sp) && !depth);       /* not the reviewed entry */

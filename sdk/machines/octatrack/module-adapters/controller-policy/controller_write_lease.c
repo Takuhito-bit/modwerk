@@ -46,7 +46,8 @@ static int equal(const uint8_t *a,const uint8_t *b,unsigned n) {
 }
 static int trusted(const struct mw_controller_write_policy *p,const struct mw_controller_binding *b) {
     const struct mw_controller_identity *a=&p->identity,*v=&b->identity;
-    return p->version && p->image_bytes && p->image_bytes==b->image_bytes &&
+    /* Only a write row grants a lease: a read-only row (version 2) has no entry to grant. */
+    return p->version==MW_CONTROLLER_POLICY_WRITES && p->image_bytes && p->image_bytes==b->image_bytes &&
         p->entry<p->image_bytes && p->begin_return<p->image_bytes && p->end_return<p->image_bytes &&
         !((p->entry|p->begin_return|p->end_return)&1u) && p->begin_return!=p->end_return &&
         a->module==v->module && a->feature==v->feature && a->required_cores==v->required_cores &&

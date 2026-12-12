@@ -148,6 +148,14 @@ const uint32_t dl_pmap16 = 0;
 const fx_set dl_stub_at_boot = {{0}}, modwerk_fx_modules = {{0, 0xffffffffu}};
 int modwerk_stock_hook_export_idle(void) { return 1; }
 uint32_t modwerk_dsp_source_charge(unsigned c) { (void)c; return 0; }
+/* dsp.c's source stage, as the board charges Master Thru on track 8 (master_tick): the last claim, and what it answers. */
+uint32_t test_source_module, test_source_voice; int test_source_answer;
+int modwerk_dsp_source_claim(unsigned track, uint32_t module, uint32_t voice, uint32_t engine, uint8_t kind)
+{ (void)engine; (void)kind; if (!test_source_answer && track == 7u) test_source_module = module, test_source_voice = voice; return test_source_answer; }
+void modwerk_dsp_source_release(unsigned track) { if (track == 7u) test_source_module = 0, test_source_voice = 0; }
+void modwerk_dsp_source_engine_off(uint32_t module) { (void)module; }
+unsigned test_refused_boxes; /* status.c's DSP FULL box, as master_tick opens it */
+void modwerk_status_machine_refused(unsigned track, const char *label) { (void)track; (void)label; ++test_refused_boxes; }
 int modwerk_dsp_buffer_permitted(unsigned c, unsigned k, unsigned b, unsigned id) { (void)c; (void)k; (void)b; (void)id; return 1; }
 int modwerk_stock_hook_buffer_policy(unsigned c, unsigned id, struct mw_hook_buffer_claim *out) { (void)c; (void)id; (void)out; return 0; }
 int modwerk_dsp_catalogue_handle(uint32_t module) { (void)module; return -1; }

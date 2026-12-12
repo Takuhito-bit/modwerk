@@ -24,6 +24,8 @@ unsigned modwerk_machine_bank_modules(uint32_t *module, unsigned max); /* machin
 unsigned modwerk_controller_policy_entries(void);
 
 #define MATRIX_MODE 0x80000037u     /* CUE CFG, 2 is MATRIX (output-matrix/matrix.s) */
+#define MASTER_ON 0x80000034u       /* MASTER TRACK: nonzero while track 8 is the master (output-matrix/matrix.s) */
+#define MASTER_TRACK 7u             /* track 8, on core 0 */
 #define MATRIX_MODE_CS1 0x100b1497u /* its power-cycle mirror */
 #define COMPRESSOR 24u              /* stock COMPRESSOR's FX id (machine_registry.c): what Sidechain's engine hooks */
 #define QUIESCE_TICKS 600u          /* a disable for a removal nobody completes: ~10 s of UI ticks */
@@ -71,7 +73,8 @@ static uint8_t started, closed, mask[2], mask_known;
  * a track of the bank's Parts is signed for its machine, or its controller asked for the write lease in this bank (its
  * renderer does, every frame, for each track that carries its machine, but only from the first trig), so the bank keeps
  * it until it changes and a Part switch never waits for a placement. Output Matrix counts as used while installed: with CUE CFG on MATRIX its routing codes are cue levels to
- * stock, so its engine must already run when MATRIX is chosen. A held slot whose feature is unused is parked: never
+ * stock, so its engine must already run when MATRIX is chosen. Master Thru (a read-only controller: no machine, no lease)
+ * is used while MASTER TRACK is on and its price is charged on track 8's source (master_tick). A held slot whose feature is unused is parked: never
  * placed, or, once placed, disabled (its page reverted) and left RETIRING, so the engines collect its words; used again,
  * it is restored and placed, reset and enabled as at install. */
 static uint8_t parked[MW_CONTROLLER_SLOTS];
@@ -143,7 +146,14 @@ static int same_identity(const struct mw_controller_identity *a, const struct mw
 static int held(const struct mw_controller_slot *s) { return s->state != MW_CTL_EMPTY && s->state != MW_CTL_RELEASED; }
 static int jobs(const struct mw_controller_slot *s) { return s->job_state[0] || s->job_state[1]; }
 
-/* The compiled rows, whole: one identity and image per package, valid entries. */
+/* A row's entries: a write row's are even, distinct and inside the image; a read-only row has none (all 0). */
+static int row_entries(const struct mw_controller_write_policy *p)
+{
+    if (p->version == MW_CONTROLLER_POLICY_READ_ONLY) return !p->entry && !p->begin_return && !p->end_return;
+    return p->version == MW_CONTROLLER_POLICY_WRITES && p->entry < p->image_bytes && p->begin_return < p->image_bytes &&
+        p->end_return < p->image_bytes && !((p->entry | p->begin_return | p->end_return) & 1u) && p->begin_return != p->end_return;
+}
+/* The compiled rows, whole: one identity, image and version per package, valid entries; a read-only package one row. */
 static int rows_valid(void)
 {
     unsigned n = modwerk_controller_write_policy_count;
@@ -151,15 +161,14 @@ static int rows_valid(void)
     for (unsigned i = 0; i < n; ++i) {
         const struct mw_controller_write_policy *p = &modwerk_controller_write_policies[i];
         const struct mw_controller_identity *a = &p->identity;
-        if (p->version != 1u || !cores(a->feature) || a->required_cores != cores(a->feature) || !a->module ||
+        if (!cores(a->feature) || a->required_cores != cores(a->feature) || !a->module ||
             !nonzero(a->package_sha256, 32) || !nonzero(a->source_policy_sha256, 32) || !a->policy_revision ||
-            !a->state_revision || !a->parameter_revision || !p->image_bytes || p->entry >= p->image_bytes ||
-            p->begin_return >= p->image_bytes || p->end_return >= p->image_bytes ||
-            ((p->entry | p->begin_return | p->end_return) & 1u) || p->begin_return == p->end_return) return 0;
+            !a->state_revision || !a->parameter_revision || !p->image_bytes || !row_entries(p)) return 0;
         for (unsigned j = 0; j < i; ++j) {
             const struct mw_controller_write_policy *q = &modwerk_controller_write_policies[j];
             if (same(q->identity.package_sha256, a->package_sha256, 32) &&
-                (!same_identity(&q->identity, a) || q->image_bytes != p->image_bytes || q->entry == p->entry)) return 0;
+                (!same_identity(&q->identity, a) || q->image_bytes != p->image_bytes || q->version != p->version ||
+                 p->version == MW_CONTROLLER_POLICY_READ_ONLY || q->entry == p->entry)) return 0;
         }
     }
     return 1;
@@ -510,6 +519,48 @@ static unsigned slot_features(void)
 }
 #ifdef MODWERK_RESIDENT_ON_DEMAND
 volatile uint32_t modwerk_machine_assigned; /* machine_registry.c's mw_assign counts every machine assignment here */
+#ifdef MW_DSP_MASTER_THRU
+int modwerk_dsp_source_claim(unsigned track, uint32_t module, uint32_t voice, uint32_t engine, uint8_t kind); /* dsp.c */
+void modwerk_dsp_source_release(unsigned track);
+void modwerk_dsp_source_engine_off(uint32_t module);
+void modwerk_status_machine_refused(unsigned track, const char *label); /* status.c: the DSP FULL box */
+/* Master Thru: no machine signs a track for it and it never asks for a lease, so neither of use_tick's rules finds it.
+ * Its engine adds the inputs only at T8's source while MASTER TRACK is on (the DSP's own flag), so it is used exactly
+ * then: MASTER TRACK is a project setting, read every tick (one byte), not a bank's, so a bank or Part change keeps the
+ * verdict and a project load or a turn of the setting changes it at the next tick. While used, its price per voice
+ * (its package's header, ABI 10) is charged on track 8's source on core 0, as a machine's voice is (dsp.c), so the
+ * admission price carries core 0's cost while MASTER TRACK is on; refused for cycles, it is not used, and its engine
+ * is neither placed nor enabled. Off, its charge is let go at once and the slot parks as any unused feature does
+ * (disabled, then left RETIRING and collected; a parked slot is found again here, so turning MASTER TRACK on brings it
+ * back). A removal, or an Undo that drops it, leaves no held slot that is not retiring: the charge goes with it. */
+static uint32_t master_charged; /* the module charged on T8's source, 0 for none */
+static uint8_t master_warned;   /* its DSP FULL box shown since MASTER TRACK last went on: once, not every tick */
+static unsigned master_tick(void)
+{
+    const struct runtime_module *m = 0;
+    for (unsigned k = 0; k < MW_CONTROLLER_SLOTS && !m; ++k) {
+        const struct mw_controller_slot *s = &REGISTRY.slots[k];
+        if (held(s) && (s->state != MW_CTL_RETIRING || parked[k]) && (s->binding.identity.feature & MW_DSP_MASTER_THRU)) m = module_of(&s->binding);
+    }
+    if (!m || !m->dsp.engine_count || !READ8(MASTER_ON)) {
+        master_warned = 0;
+        if (master_charged) modwerk_dsp_source_release(MASTER_TRACK), modwerk_dsp_source_engine_off(master_charged), master_charged = 0;
+        return 0;
+    }
+    if (master_charged != m->dsp.module) {
+        if (master_charged) modwerk_dsp_source_release(MASTER_TRACK), modwerk_dsp_source_engine_off(master_charged), master_charged = 0;
+        int refused = modwerk_dsp_source_claim(MASTER_TRACK, m->dsp.module, m->dsp.cycles, 0, m->dsp.kind);
+        if (refused) {
+            if (refused == RUNTIME_CYCLES && !master_warned) master_warned = 1, modwerk_status_machine_refused(MASTER_TRACK, "MASTER THRU");
+            return 0;
+        }
+        master_charged = m->dsp.module, master_warned = 0;
+    }
+    return MW_DSP_MASTER_THRU;
+}
+#else
+static unsigned master_tick(void) { return 0; }
+#endif
 /* Once a tick: what is used (above). A new bank starts from nothing. */
 static void use_tick(void)
 {
@@ -539,7 +590,7 @@ static void use_tick(void)
                 if (s->binding.identity.module == module[i]) seen |= s->binding.identity.feature & unseen;
         }
     }
-    used = (uint8_t)(seen | 2u | (mw_project_sidechain_used(COMPRESSOR) ? 1u : 0u));
+    used = (uint8_t)(seen | 2u | (mw_project_sidechain_used(COMPRESSOR) ? 1u : 0u) | master_tick());
 }
 /* Slot `at` needs its engine: held and used, or on its way out of use (its DISABLE not yet complete, so Sidechain goes
  * off before the key bus does). A slot that never placed one and is not used needs none. */

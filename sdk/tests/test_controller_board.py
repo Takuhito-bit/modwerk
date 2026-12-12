@@ -64,11 +64,12 @@ PACKAGES = {  # name: (module id, feature, image)
     'rival': (0x12345678, 1, bytes(range(3, 67))),
     'forged': (0x95cff696, 1, bytes(range(4, 68))),  # same module, untrusted bytes
     'ab': (0xabdb1445, 4, bytes(range(5, 133))),
+    'matrix_changed': (0xcaf158b5, 2, bytes(range(6, 134))),  # Output Matrix's module, another image: no row
     'plain': (0x11111100, 0, bytes(range(9, 41))),  # ordinary packages, no trust row
     'plain2': (0x22222200, 0, bytes(range(10, 42))),
     'plain2b': (0x22222200, 0, bytes(range(11, 43))),
 }
-UNTRUSTED = ('forged', 'plain', 'plain2', 'plain2b')
+UNTRUSTED = ('forged', 'plain', 'plain2', 'plain2b', 'matrix_changed')
 CORES = {1: 3, 2: 1, 4: 3}
 AB_WORDS = 3776                # Analog BD's region on each core (dsp-sites.json): x:$2840, $ec0 words
 AB_SITE, AB_EXITS = 5, (0x426, 0x221)
@@ -106,7 +107,7 @@ def ab_package(seed=0, n=998, image=None):
 
 def header():
     """Packages as C arrays and their trust rows (entry 8, Begin 16, End 24)."""
-    text, rows = '', ''
+    text, rows, read_only, extra = '', '', '', ''
     for name, (module, feature, image) in PACKAGES.items():
         data = ab_package() if name == 'ab' else package(module, image)
         text += 'static const uint8_t pkg_%s[%d] = {%s};\n' % (name, len(data), ','.join(map(str, data)))
@@ -114,14 +115,19 @@ def header():
             continue
         # The row pins the controller digest (what is not DSP), so another engine of the same controller keeps it.
         digest = ','.join('0x%02x' % b for b in bytes.fromhex(abi9.controller_sha256(data)))
-        rows += ('{{{%s}, {%d}, 0x%08xu, 1, 1, 1, %d, %d}, 1, %d, 8, 16, 24}, '
-                 % (digest, feature, module, feature, CORES[feature], len(image)))
+        row = '{{{%s}, {%d}, 0x%08xu, 1, 1, 1, %d, %d}, %%d, %d, %%s}, ' % (digest, feature, module, feature, CORES[feature], len(image))
+        rows += row % (1, '8, 16, 24')
+        # BOARD_READ_ONLY: Output Matrix's row as a read-only one (version 2, no write entry: Master Thru's kind).
+        read_only += row % ((2, '0, 0, 0') if name == 'matrix' else (1, '8, 16, 24'))
+        # BOARD_MIXED: Sidechain's identity under both kinds of row, which the board must refuse whole.
+        extra += row % (2, '0, 0, 0') if name == 'sc' else ''
     text += 'static const uint8_t donor_original[%d] = {%s};\n' % (len(DONOR_BYTES), ','.join(map(str, DONOR_BYTES)))
     for seed in (0, 1):  # the initial words of pkg_ab and of pkg_ab2 (test_resident_engines_board's update)
         text += 'static const uint32_t ab_expect_%d[%d] __attribute__((unused)) = {%s};\n' % (seed, AB_WORDS, ','.join(map(str, ab_words(seed))))
     reader = closed_reader()
     text += 'static const uint8_t pkg_closed_reader[%d] __attribute__((unused)) = {%s};\n' % (len(reader), ','.join(map(str, reader)))
-    return text + '#define ROWS %s\n#define ROW_COUNT %d\n' % (rows, len(PACKAGES) - len(UNTRUSTED))
+    return text + '#define ROWS %s\n#define ROWS_READ_ONLY %s\n#define ROW_MIXED %s\n#define ROW_COUNT %d\n' % (
+        rows, read_only, extra, len(PACKAGES) - len(UNTRUSTED))
 
 
 def closed_reader():
@@ -188,7 +194,13 @@ int modwerk_machine_metadata_admit(const struct runtime_dsp *from, struct runtim
 { (void)c; assert(sr >= 0x400u); to->foreign_roots = 0; return modwerk_controller_admit(from, to, op); }
 static uint8_t task_stack[512] __attribute__((aligned(4)));
 int modwerk_machine_stack(uintptr_t *lo, uintptr_t *hi) { *lo = (uintptr_t)task_stack; *hi = *lo + sizeof task_stack; return 1; }
-#ifdef BOARD_ROWS
+#if defined(BOARD_ROWS) && defined(BOARD_READ_ONLY)
+const struct mw_controller_write_policy modwerk_controller_write_policies[MW_CONTROLLER_WRITE_POLICY_CAPACITY + 1u] = { ROWS_READ_ONLY };
+const unsigned modwerk_controller_write_policy_count = ROW_COUNT;
+#elif defined(BOARD_ROWS) && defined(BOARD_MIXED)
+const struct mw_controller_write_policy modwerk_controller_write_policies[MW_CONTROLLER_WRITE_POLICY_CAPACITY + 1u] = { ROWS ROW_MIXED };
+const unsigned modwerk_controller_write_policy_count = ROW_COUNT + 1u;
+#elif defined(BOARD_ROWS)
 const struct mw_controller_write_policy modwerk_controller_write_policies[MW_CONTROLLER_WRITE_POLICY_CAPACITY + 1u] = { ROWS };
 const unsigned modwerk_controller_write_policy_count = ROW_COUNT;
 #else
@@ -346,6 +358,37 @@ int main(int argc, char **argv)
     return 0;
 #else
     memcpy(donor, donor_original, sizeof donor);
+#ifdef BOARD_MIXED
+    /* One identity under a write row and a read-only row: the rows are refused whole, so nothing activates. */
+    run(4);
+    assert(install(pkg_sc, sizeof pkg_sc) == MU_APPLIED && install(pkg_matrix, sizeof pkg_matrix) == MU_APPLIED);
+    run(120);
+    assert(!modwerk_controller_held() && !cas_count && !dsp_mask[0] && !dsp_mask[1] && !lease(SC, 1) && !lease(MATRIX, 2));
+    (void)mode; (void)why; (void)install_refused;
+    return 0;
+#endif
+#ifdef BOARD_READ_ONLY
+    /* Output Matrix under a read-only row: admitted, reset and enabled on its core as under its write row, but no lease
+     * at any entry and continuation of its image. Another image of the same module has no row: never bound. */
+    run(2);
+    assert(install(pkg_matrix_changed, sizeof pkg_matrix_changed) == MU_APPLIED);
+    run(60);
+    assert(!slot_for(MATRIX, MW_CTL_ACTIVE) && !slot_for(MATRIX, MW_CTL_BOUND) && !dsp_mask[0] && !modwerk_controller_held());
+    assert(install(pkg_matrix, sizeof pkg_matrix) == MU_APPLIED);
+    run(120);
+    assert(slot_for(MATRIX, MW_CTL_ACTIVE) && dsp_mask[0] == 2 && !dsp_mask[1] && words[0][1] == 193);
+    uintptr_t exec = exec_of(MATRIX), sp = (uintptr_t)task_stack + 64;
+    struct mw_controller_write_lease *l = (void *)(task_stack + 256);
+    for (uintptr_t e = 0; e < 128u; e += 2u)
+        for (uintptr_t r = 0; r < 128u; r += 2u) assert(!begin_impl(exec + e, 2, l, exec + r, sp));
+    assert(!lease(MATRIX, 2) && slot_for(MATRIX, MW_CTL_ACTIVE));
+    /* Sidechain, under its write row beside it, still takes its lease. */
+    assert(install(pkg_sc, sizeof pkg_sc) == MU_APPLIED);
+    run(120);
+    assert(slot_for(SC, MW_CTL_ACTIVE) && lease(SC, 1));
+    (void)mode; (void)why; (void)install_refused;
+    return 0;
+#endif
 #ifdef BOARD_MANAGER
     /* The actual manager's buffer plan and idle check, no stub: a stock DELAY (id 13) on T3 and T7 FX2 holds each
      * core's FX2 block 2, whose tail is Sidechain's key window. 0: before the manager's first transaction (the boot
@@ -687,16 +730,17 @@ class ControllerBoard(unittest.TestCase):
         (work / 'packages.h').write_text(header())
         (work / 'fixture.c').write_text(FIXTURE)
 
-    def build(self, work, rows, manager=False):
+    def build(self, work, rows, manager=False, variant=None):
         flags = ['-std=c11', '-Wall', '-Wextra', '-Werror', *SANITIZE, '-fno-omit-frame-pointer',
                  '-DDL_NATIVE_TEST', '-DMW_CONTROLLER_TRANSPORT_TEST', '-DMW_CONTROLLER_BOARD_TEST',
                  '-DMODWERK_RUNTIME_METADATA_EXTERNAL', '-DMODWERK_FX_IDS=64', '-DMODWERK_DSP_TABLE0=4096',
                  '-DMODWERK_DSP_TABLE1=4096', '-DMODWERK_DSP_WORDS0=2000', '-DMODWERK_DSP_WORDS1=2000',
                  '-DMODWERK_DSP_ALLOWANCE0=3120', '-DMODWERK_DSP_ALLOWANCE1=3565',
                  *(['-DBOARD_ROWS'] if rows else []), *(['-DBOARD_MANAGER'] if manager else []),
+                 *(['-D' + variant] if variant else []),
                  '-I' + str(work), '-I' + str(POLICY), '-I' + str(ADAPTER), '-I' + str(RUNTIME),
                  '-I' + str(ROOT / 'sdk/runtime/loader'), '-I' + str(ROOT / 'sdk/runtime/upload')]
-        out = work / ('board-manager' if manager else 'board-rows' if rows else 'board-empty')
+        out = work / (variant.lower() if variant else 'board-manager' if manager else 'board-rows' if rows else 'board-empty')
         extra = [work / 'manager_unit.c', work / 'allocator.c', work / 'buffers.c', RUNTIME / 'stock_hooks.c',
                  RUNTIME / 'stock_hook_resources.c'] if manager else []
         result = subprocess.run(['cc', *flags, str(work / 'fixture.c'), str(POLICY / 'controller_board.c'),
@@ -720,6 +764,14 @@ class ControllerBoard(unittest.TestCase):
             for mode in range(15):
                 with self.subTest(mode=mode):
                     result = subprocess.run([str(binary), str(mode)], capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_read_only_row_admits_without_a_lease_and_mixed_rows_close_the_board(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp); self.generated(work)
+            for variant in ('BOARD_READ_ONLY', 'BOARD_MIXED'):
+                with self.subTest(variant=variant):
+                    result = subprocess.run([str(self.build(work, True, variant=variant)), '0'], capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_actual_manager_buffer_plan_lets_sidechain_past_stock_delays(self):

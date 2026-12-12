@@ -185,6 +185,21 @@ class StockHookControllers(unittest.TestCase):
         with self.assertRaises(ValueError):
             controllers.policies_c([dict(row, entry=2 * i) for i in range(1, 27)])
 
+    def test_read_only_rows_carry_no_write_entry_and_stand_alone(self):
+        """Master Thru's kind (controller_write_lease.h version 2): identity, digest, feature, cores and image size, no
+        write entry; a package with one never has a write row too, nor a second read-only row."""
+        row = controllers.read_only_row('master-thru', 0x6d746872, '33' * 32, '44' * 32, 16, 376)
+        self.assertEqual((row['version'], row['entry'], row['beginReturn'], row['endReturn']), (2, 0, 0, 0))
+        self.assertEqual(controllers.policies_c([row]).count('\n'), 1)
+        write = dict(row, version=1, entryName='x', entry=8, beginReturn=16, endReturn=24)
+        for rows in ([dict(row, entry=8)], [dict(row, beginReturn=2)], [dict(row, endReturn=4)], [row, write], [write, row],
+                     [row, dict(row, entryName='y')], [dict(row, imageBytes=0)], [dict(row, version=3)]):
+            with self.assertRaises(ValueError):
+                controllers.policies_c(rows)
+        # Another package's write row beside it is fine.
+        other = dict(write, controllerSha256='55' * 32)
+        self.assertEqual(controllers.policies_c([row, other]).count('\n'), 2)
+
     def test_page_record_matches_the_browser_descriptor_clone(self):
         """Sidechain's real MWPP record, applied as controller_board.c's page_stage applies it, to a synthetic
         donor whose enable words are set, equals what src/engine/descriptors.ts composeDescriptors makes from the

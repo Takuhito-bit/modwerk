@@ -32,6 +32,15 @@ class ControllerWriteLease(unittest.TestCase):
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
             ran = subprocess.run([binary], capture_output=True, text=True)
             self.assertEqual(ran.returncode, 0, ran.stderr)
+            # The same package under a read-only row (no write entry): bound, enabled, and refused every lease.
+            compiled = subprocess.run(['cc', '-std=c99', '-Wall', '-Wextra', '-Werror', '-pedantic', '-DREAD_ONLY_ROW',
+                                       '-I', ROOT / 'sdk/runtime/loader', '-I', ROOT / 'sdk/runtime/upload', '-I', POLICY,
+                                       '-I', POLICY.parent / 'resident-runtime',
+                                       POLICY / 'test_controller_write_lease.c', ledger,
+                                       ROOT / 'sdk/runtime/upload/sha256.c', '-o', binary], capture_output=True, text=True)
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            ran = subprocess.run([binary], capture_output=True, text=True)
+            self.assertEqual(ran.returncode, 0, ran.stderr)
 
 
 if __name__ == '__main__':
