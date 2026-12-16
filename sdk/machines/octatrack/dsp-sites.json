@@ -44,6 +44,6 @@
     {"feature": 4, "space": "x", "cores": ["A", "B"], "start": "0x2840", "words": "0xec0", "about": "Analog BD's tables and voice blocks"},
     {"feature": 8, "space": "y", "shared": true, "start": "0x3dfe", "words": "0x202", "about": "seed, counter, then 4 tracks x 4 generations x 32 words: listed first, so a reset's first chunk zeroes the seed"},
     {"feature": 8, "space": "y", "cores": ["A", "B"], "start": "0x7e00", "words": "0x200", "about": "the key bus: 8 tracks x 64 words, the first 32 published; the first internal FX2 slot's tail (+$3E00), past every +$3DFD ring"},
-    {"feature": 16, "space": "x", "cores": ["A", "B"], "start": "0x3700", "words": "0x188", "about": "Master Thru's VOL and PAN tables, then its eight live coefficients, just above Analog BD's region: written on both cores, since a chain member runs on each, read only on core A (T8)"}
+    {"feature": 16, "space": "x", "cores": ["A", "B"], "start": "0x7d00", "words": "0x188", "about": "Master Thru's VOL and PAN tables, then its eight live coefficients, above the dispatch tables and BlackPyramids' voice state (X $3700 up meets the stream probes): written on both cores, since a chain member runs on each, read only on core A (T8)"}
   ]
 }
