@@ -73,7 +73,7 @@ PACKAGES = {  # name: (module id, feature, image)
 UNTRUSTED = ('forged', 'plain', 'plain2', 'plain2b', 'matrix_changed')
 CORES = {1: 3, 2: 1, 4: 3, 16: 3}
 READ_ONLY = ('mt',)            # rows of version 2: no write entry
-MT_WORDS = 392                 # Master Thru's region on each core (dsp-sites.json): x:$7d00, $188 words
+MT_WORDS = 272                 # Master Thru's region on each core (dsp-sites.json): x:$3700, $110 words
 AB_WORDS = 3776                # Analog BD's region on each core (dsp-sites.json): x:$2840, $ec0 words
 AB_SITE, AB_EXITS = 5, (0x426, 0x221)
 BRA_LONG = 0x0d10c0
@@ -114,7 +114,7 @@ def mt_package(seed=0, n=162):
     words, relocations, exit = ab_engine(seed + 7, n)
     init = [(i * 40503 + seed) & 0xffffff for i in range(MT_WORDS)]
     return abi9.engine(package(PACKAGES['mt'][0], PACKAGES['mt'][2]), words, relocations, AB_SITE, 3, exit,
-                       [('x', 2, 0x7d00, init)], cycles=20, kind='executed')
+                       [('x', 2, 0x3700, init)], cycles=20, kind='executed')
 
 
 def header():

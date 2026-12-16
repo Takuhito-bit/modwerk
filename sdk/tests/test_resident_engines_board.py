@@ -325,7 +325,7 @@ static void running_whole(void)
         ++frames_checked;
     }
 }
-static const unsigned totals[5] = {1042, 193, 3776, 1026, 392}; /* 16: Master Thru's region */
+static const unsigned totals[5] = {1042, 193, 3776, 1026, 272}; /* 16: Master Thru's region */
 struct entry { unsigned op, w4, w5, w7; };
 static struct entry trail[2][8192];
 static unsigned trails[2];

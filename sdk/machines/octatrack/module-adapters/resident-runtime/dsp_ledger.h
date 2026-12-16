@@ -25,10 +25,10 @@
 #define MW_DSP_INDEX(f) ((f) == 1u ? 0u : (f) == 2u ? 1u : (f) == 4u ? 2u : (f) == 8u ? 3u : (f) == 16u ? 4u : MW_DSP_COUNT)
 /* Words a feature's reset writes on each core it runs on (its regions there, in order), and its first region's
  * when it has more than one: a reset chunk never crosses it (one owned range per chunk). */
-#define MW_DSP_RESET_WORDS(f) ((f) == 1u ? 1042u : (f) == 2u ? 193u : (f) == 4u ? 3776u : (f) == 8u ? 1026u : (f) == 16u ? 392u : 0u)
+#define MW_DSP_RESET_WORDS(f) ((f) == 1u ? 1042u : (f) == 2u ? 193u : (f) == 4u ? 3776u : (f) == 8u ? 1026u : (f) == 16u ? 272u : 0u)
 #define MW_DSP_RESET_SPLIT(f) ((f) == 1u ? 16u : (f) == 8u ? 514u : 0u)
 /* The logical end of the region a reset offset falls in: a chunk from o is at most MW_DSP_RESET_END(f, o) - o. */
-#define MW_DSP_RESET_END(f, o) ((f) == 1u ? ((o) < 16u ? 16u : (o) < 530u ? 530u : 1042u) : (f) == 2u ? 193u : (f) == 4u ? 3776u : (f) == 8u ? ((o) < 514u ? 514u : 1026u) : (f) == 16u ? 392u : 0u)
+#define MW_DSP_RESET_END(f, o) ((f) == 1u ? ((o) < 16u ? 16u : (o) < 530u ? 530u : 1042u) : (f) == 2u ? 193u : (f) == 4u ? 3776u : (f) == 8u ? ((o) < 514u ? 514u : 1026u) : (f) == 16u ? 272u : 0u)
 
 struct mw_dsp_region { uint8_t feature, core, space; /* space: 1 x, 2 y */ uint8_t pad; uint32_t address, words; };
 static const struct mw_dsp_region mw_dsp_regions[] = {
@@ -45,8 +45,8 @@ static const struct mw_dsp_region mw_dsp_regions[] = {
     {8u, 1u, 2u, 0, 0x3bdfeu, 0x202u}, /* keybus */
     {8u, 0u, 2u, 0, 0x7e00u, 0x200u}, /* keybus */
     {8u, 1u, 2u, 0, 0x7e00u, 0x200u}, /* keybus */
-    {16u, 0u, 1u, 0, 0x7d00u, 0x188u}, /* master_thru */
-    {16u, 1u, 1u, 0, 0x7d00u, 0x188u}, /* master_thru */
+    {16u, 0u, 1u, 0, 0x3700u, 0x110u}, /* master_thru */
+    {16u, 1u, 1u, 0, 0x3700u, 0x110u}, /* master_thru */
 };
 #define MW_DSP_REGIONS (sizeof mw_dsp_regions / sizeof mw_dsp_regions[0])
 
