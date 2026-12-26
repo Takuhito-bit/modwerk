@@ -90,7 +90,15 @@ Mistake that day: keeping a package on the twin rewrote the card's set files, so
 - Inputs A–D silent, a sustained pad and a short sound on T1–T7 through the master: the developer heard the same level and release tail with the package installed (a 4-minute trial) and after it rolled back.
 - The trial's verdict: no crash, stall, freeze or skipped track.
 
-Not tested yet: the leased write (`mt_frame` under the base's lease) on a unit.
+**26 December 2026, MKI, OS 1.40C, development twin `a7b09d6b0b72042309e60f7327d8671f8bfd84821a4787792bff8fa3baddc8a4` of base/master-thru-next (`--dev --measure-voices`, Master Thru's one-entry leased row), RAM-booted.** Package `77e0eb1a1257d643afeb20d8ccf639bc764727391660bef1570630a9b1b48024` (module/master-thru, `mt_frame` under the lease), built against that twin's symbols. Reported by the developer from the unit, and read over USB:
+
+- A 15-minute trial, rolled back: INAB and INCD switching, VOL and PAN all as the page shows. MASTER TRACK off silenced the inputs and T8 played as an ordinary track; back on, they returned. No side went silent and no muted track leaked into MAIN (the DMA-block trap at X `$3700` on core 0, ENGINE.md). The trial's log: 0 refusals, and no crash, stall, freeze or skipped track.
+- After the accepted removal, with MASTER TRACK on, the inputs were not heard at the master (developer).
+- Kept on the twin: halfword 3 read `8877` in both frame buffers (INAB A B, INCD off), so the lease was granted and the write made. A removal rolled back (an Undo): the module stayed active and the tag stayed. An accepted removal: halfword 3 went back to stock's value in both buffers.
+- Price, pattern playing, MASTER TRACK on, six readings each: core 0's idle passes a frame went from 2305.5 to 2272.4 (33.1 fewer, about 41 cycles a sample), core 1's from 2558.9 to 2548.8 (about 9 a sample). The CPU meter showed no rise (55–56 % before, 50–51 % with it, the same pattern).
+
+Not run on the unit: a refused lease. The board granted it throughout. A build that never writes kept the inputs silent on 18 December.
+
 
 ## Stock flows
 
